@@ -2,32 +2,54 @@
 #include <vector>
 #include <string>
 
-// Holes: lubang hanya melarang ratu di sel itu. Serangan tetap lewat lubang,
-// jadi aturan kolom/diagonal sama persis dengan Normal. Bedanya, kandidat kolom
-// di tiap baris dibatasi oleh free[r] (bit 1 = sel bukan lubang).
+// HOLES - backtracking bitmask; lubang hanya melarang ratu di selnya.
+//  * Waktu : serangan tetap melewati lubang, jadi kolom/diagonal sama seperti
+//            Normal. Kandidat tiap baris = ~(kolom|diag1|diag2) & freeMask[r],
+//            semua O(1). Baris terakhir tidak direkursi. Baris yang seluruhnya
+//            lubang langsung berarti tidak ada solusi.
+//  * Memori: pencarian memakai array di stack (O(N)); heap hanya untuk hasil,
+//            tiap solusi tepat N int. Satu pass saja (pass hitung tambahan
+//            menggandakan waktu tapi hanya menghemat beberapa persen memori).
 namespace {
-void place(int n, unsigned full, int r, unsigned colM, unsigned d1, unsigned d2,
-           const std::vector<unsigned>& freeM, std::vector<int>& cols,
-           std::vector<std::vector<int>>& out) {
-  if (r == n) { out.push_back(cols); return; }
-  unsigned avail = ~(colM | d1 | d2) & freeM[r];
+struct Ctx {
+  int n;
+  unsigned full;
+  unsigned freeM[16];
+  int cols[16];
+  std::vector<std::vector<int>>* out;
+};
+
+void place(Ctx& x, int r, unsigned cm, unsigned d1, unsigned d2) {
+  unsigned avail = ~(cm | d1 | d2) & x.freeM[r];
+  if (r == x.n - 1) {
+    while (avail) {
+      unsigned bit = avail & -avail;
+      avail ^= bit;
+      x.cols[r] = __builtin_ctz(bit);
+      x.out->emplace_back(x.cols, x.cols + x.n);
+    }
+    return;
+  }
   while (avail) {
     unsigned bit = avail & -avail;
     avail ^= bit;
-    cols[r] = __builtin_ctz(bit);
-    place(n, full, r + 1, colM | bit, ((d1 | bit) << 1) & full, (d2 | bit) >> 1, freeM, cols, out);
+    x.cols[r] = __builtin_ctz(bit);
+    place(x, r + 1, cm | bit, ((d1 | bit) << 1) & x.full, (d2 | bit) >> 1);
   }
 }
 }  // namespace
 
 std::vector<std::vector<int>> solveHoles(int n, const std::vector<std::string>& grid) {
   std::vector<std::vector<int>> found;
-  unsigned full = (1u << n) - 1;
-  std::vector<unsigned> freeM(n, 0);
-  for (int r = 0; r < n; ++r)
+  Ctx x{};
+  x.n = n;
+  x.full = (1u << n) - 1;
+  x.out = &found;
+  for (int r = 0; r < n; ++r) {
     for (int c = 0; c < n; ++c)
-      if (grid[r][c] != 'H') freeM[r] |= 1u << c;
-  std::vector<int> cols(n);
-  place(n, full, 0, 0, 0, 0, freeM, cols, found);
+      if (grid[r][c] != 'H') x.freeM[r] |= 1u << c;
+    if (!x.freeM[r]) return found;          // baris penuh lubang
+  }
+  place(x, 0, 0, 0, 0);
   return found;
 }
