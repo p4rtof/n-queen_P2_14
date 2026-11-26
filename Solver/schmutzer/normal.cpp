@@ -1,76 +1,152 @@
-#include "nqueens.h"
+#include <cstddef>
+#include <cstdint>
 #include <vector>
-#include <utility>
 
-// NORMAL - backtracking bitmask + simetri cermin + capacity pas.
-//  * Waktu : O(jumlah node pencarian) dengan operasi bit O(1) per node.
-//            Simetri cermin: hanya setengah papan yang ditelusuri, setengahnya
-//            lagi didapat dengan mencerminkan (waktu ~ 1/2).
-//            Baris terakhir tidak direkursi, langsung diubah jadi solusi.
-//  * Memori: pencarian hanya memakai array di stack, O(N). Heap hanya dipakai
-//            untuk hasil; vector luar di-reserve pas, tiap solusi tepat N int.
+#include "nqueens.h"
+
 namespace {
-// Jumlah solusi N-Queens (OEIS A000170), hanya dipakai sebagai petunjuk capacity.
-const int kCount[] = {1, 1, 0, 0, 2, 10, 4, 40, 92, 352, 724, 2680, 14200};
 
-struct Ctx {
-  int n;
-  unsigned full;
-  int cols[16];
-  std::vector<std::vector<int>>* out;
+struct NormalNQueensSolver {
+    int n;
+    int last_row;
+    uint32_t all_mask;
+    int board[32];
+    std::vector<std::vector<int>>& solutions;
+
+    NormalNQueensSolver(int board_size, std::vector<std::vector<int>>& out)
+        : n(board_size),
+          last_row(board_size - 1),
+          all_mask((1u << board_size) - 1u),
+          solutions(out) {}
+
+    // Pass 1: Hitung total solusi murni di register (0 byte alokasi heap)
+    std::size_t countDfs(int r, uint32_t cols, uint32_t d1, uint32_t d2) const {
+        uint32_t avail = all_mask & ~(cols | d1 | d2);
+
+        // Lookahead baris kedua terakhir untuk memangkas panggilan rekursi di level daun
+        if (r == last_row - 1) {
+            std::size_t cnt = 0;
+            while (avail) {
+                uint32_t bit = avail & (~avail + 1u);
+                avail ^= bit;
+                uint32_t last_avail =
+                    all_mask & ~((cols | bit) | ((d1 | bit) << 1) | ((d2 | bit) >> 1));
+                cnt += (last_avail != 0u);
+            }
+            return cnt;
+        }
+
+        std::size_t cnt = 0;
+        while (avail) {
+            uint32_t bit = avail & (~avail + 1u);
+            avail ^= bit;
+            cnt += countDfs(r + 1, cols | bit, (d1 | bit) << 1, (d2 | bit) >> 1);
+        }
+        return cnt;
+    }
+
+    std::size_t countTotalSolutions() const {
+        int half = n >> 1;
+        std::size_t half_count = 0;
+
+        for (int c = 0; c < half; ++c) {
+            uint32_t bit = 1u << c;
+            half_count += countDfs(1, bit, bit << 1, bit >> 1);
+        }
+
+        if (n & 1) {
+            uint32_t bit0 = 1u << half;
+            uint32_t d1_r1 = bit0 << 1;
+            uint32_t d2_r1 = bit0 >> 1;
+
+            for (int c1 = 0; c1 < half - 1; ++c1) {
+                uint32_t bit1 = 1u << c1;
+                half_count += countDfs(2, bit0 | bit1, (d1_r1 | bit1) << 1, (d2_r1 | bit1) >> 1);
+            }
+        }
+
+        return half_count << 1;
+    }
+
+    // Simpan solusi asli + cerminan horizontal langsung dari stack buffer
+    inline void recordWithMirror() {
+        solutions.emplace_back(board, board + n);
+        int mirror[32];
+        for (int i = 0; i < n; ++i) {
+            mirror[i] = last_row - board[i];
+        }
+        solutions.emplace_back(mirror, mirror + n);
+    }
+
+    // Pass 2: Isi solusi ke vector yang sudah di-reserve tepat sebesar jumlah akhir
+    void fillDfs(int r, uint32_t cols, uint32_t d1, uint32_t d2) {
+        uint32_t avail = all_mask & ~(cols | d1 | d2);
+
+        if (r == last_row - 1) {
+            while (avail) {
+                uint32_t bit = avail & (~avail + 1u);
+                avail ^= bit;
+
+                uint32_t last_avail =
+                    all_mask & ~((cols | bit) | ((d1 | bit) << 1) | ((d2 | bit) >> 1));
+                if (last_avail) {
+                    board[r] = __builtin_ctz(bit);
+                    board[last_row] = __builtin_ctz(last_avail);
+                    recordWithMirror();
+                }
+            }
+            return;
+        }
+
+        while (avail) {
+            uint32_t bit = avail & (~avail + 1u);
+            avail ^= bit;
+            board[r] = __builtin_ctz(bit);
+            fillDfs(r + 1, cols | bit, (d1 | bit) << 1, (d2 | bit) >> 1);
+        }
+    }
+
+    void solve() {
+        std::size_t total = countTotalSolutions();
+        if (total == 0) return;
+
+        // Alokasi presisi agar std::vector tidak pernah realokasi / memboroskan heap
+        solutions.reserve(total);
+
+        int half = n >> 1;
+
+        // Kasus 1: Ratu baris 0 di separuh kiri papan (0 .. n/2 - 1)
+        for (int c = 0; c < half; ++c) {
+            uint32_t bit = 1u << c;
+            board[0] = c;
+            fillDfs(1, bit, bit << 1, bit >> 1);
+        }
+
+        // Kasus 2: Jika n ganjil, ratu baris 0 di tengah, baris 1 di sisi kiri (0 .. half - 2)
+        if (n & 1) {
+            uint32_t bit0 = 1u << half;
+            board[0] = half;
+            uint32_t d1_r1 = bit0 << 1;
+            uint32_t d2_r1 = bit0 >> 1;
+
+            for (int c1 = 0; c1 < half - 1; ++c1) {
+                uint32_t bit1 = 1u << c1;
+                board[1] = c1;
+                fillDfs(2, bit0 | bit1, (d1_r1 | bit1) << 1, (d2_r1 | bit1) >> 1);
+            }
+        }
+    }
 };
 
-// simpan solusi dan cerminannya
-inline void emit(Ctx& x) {
-  x.out->emplace_back(x.cols, x.cols + x.n);
-  std::vector<int> m(x.n);
-  for (int i = 0; i < x.n; ++i) m[i] = x.n - 1 - x.cols[i];
-  x.out->push_back(std::move(m));
-}
-
-void place(Ctx& x, int r, unsigned cm, unsigned d1, unsigned d2) {
-  unsigned avail = ~(cm | d1 | d2) & x.full;
-  if (r == x.n - 1) {                       // baris terakhir: tiap bit = 1 solusi
-    while (avail) {
-      unsigned bit = avail & -avail;
-      avail ^= bit;
-      x.cols[r] = __builtin_ctz(bit);
-      emit(x);
-    }
-    return;
-  }
-  while (avail) {
-    unsigned bit = avail & -avail;
-    avail ^= bit;
-    x.cols[r] = __builtin_ctz(bit);
-    place(x, r + 1, cm | bit, ((d1 | bit) << 1) & x.full, (d2 | bit) >> 1);
-  }
-}
 }  // namespace
 
 std::vector<std::vector<int>> solveNQueens(int n) {
-  std::vector<std::vector<int>> found;
-  if (n == 1) { found.push_back({0}); return found; }
-  if (n < 4) return found;
-  if (n <= 12) found.reserve(kCount[n]);
-  Ctx x{n, (1u << n) - 1, {}, &found};
-  int half = n / 2;
-  for (int c = 0; c < half; ++c) {          // baris 0 di separuh kiri
-    unsigned bit = 1u << c;
-    x.cols[0] = c;
-    place(x, 1, bit, (bit << 1) & x.full, bit >> 1);
-  }
-  if (n & 1) {                              // kolom tengah: batasi baris 1 ke kiri
-    unsigned bit = 1u << half;
-    unsigned cm = bit, d1 = (bit << 1) & x.full, d2 = bit >> 1;
-    x.cols[0] = half;
-    unsigned avail = ~(cm | d1 | d2) & x.full & ((1u << half) - 1);
-    while (avail) {
-      unsigned b = avail & -avail;
-      avail ^= b;
-      x.cols[1] = __builtin_ctz(b);
-      place(x, 2, cm | b, ((d1 | b) << 1) & x.full, (d2 | b) >> 1);
+    std::vector<std::vector<int>> solutions;
+    if (n == 1) {
+        solutions.push_back({0});
+    } else if (n >= 4) {
+        NormalNQueensSolver solver(n, solutions);
+        solver.solve();
     }
-  }
-  return found;
+    return solutions;
 }
