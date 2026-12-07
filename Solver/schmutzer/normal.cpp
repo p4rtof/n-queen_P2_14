@@ -6,18 +6,6 @@
 
 namespace {
 
-constexpr uint32_t kDeBruijn = 0x077CB531u;
-constexpr int kCtz[32] = {
-     0,  1, 28,  2, 29, 14, 24,  3,
-    30, 22, 20, 15, 25, 17,  4,  8,
-    31, 27, 13, 23, 21, 19, 16,  7,
-    26, 12, 18,  6, 11,  5, 10,  9
-};
-
-inline int bitIndex(uint32_t b) {
-    return kCtz[(b * kDeBruijn) >> 27];
-}
-
 struct SpeedSolver {
     int n;
     int last_row;
@@ -30,29 +18,26 @@ struct SpeedSolver {
         : n(sz), last_row(sz - 1), all_mask((1u << sz) - 1u), solutions(out) {}
 
     inline void emitAll8(const int* inv) {
-        int s1[32], s2[32], s3[32], s4[32], s5[32], s6[32], s7[32];
+        int s[8][32];
         const int L = last_row;
         for (int i = 0; i < n; ++i) {
             int bi = board[i];
             int bl = board[L - i];
             int ii = inv[i];
             int il = inv[L - i];
-            s1[i] = L - bi;
-            s2[i] = bl;
-            s3[i] = L - bl;
-            s4[i] = ii;
-            s5[i] = L - ii;
-            s6[i] = il;
-            s7[i] = L - il;
+            s[0][i] = bi;
+            s[1][i] = L - bi;
+            s[2][i] = bl;
+            s[3][i] = L - bl;
+            s[4][i] = ii;
+            s[5][i] = L - ii;
+            s[6][i] = il;
+            s[7][i] = L - il;
         }
-        solutions.emplace_back(board, board + n);
-        solutions.emplace_back(s1, s1 + n);
-        solutions.emplace_back(s2, s2 + n);
-        solutions.emplace_back(s3, s3 + n);
-        solutions.emplace_back(s4, s4 + n);
-        solutions.emplace_back(s5, s5 + n);
-        solutions.emplace_back(s6, s6 + n);
-        solutions.emplace_back(s7, s7 + n);
+        std::vector<std::vector<int>>& out = solutions;
+        for (int k = 0; k < 8; ++k) {
+            out.emplace_back(s[k], s[k] + n);
+        }
     }
 
     inline void recordCorner() {
@@ -60,7 +45,7 @@ struct SpeedSolver {
         for (int i = 0; i < n; ++i) inv[board[i]] = i;
 
         int cmp = 0;
-        for (int i = 0; i < n; ++i) {
+        for (int i = 1; i < n; ++i) {
             if (board[i] != inv[i]) {
                 cmp = (board[i] < inv[i]) ? -1 : 1;
                 break;
@@ -88,13 +73,6 @@ struct SpeedSolver {
         solutions.emplace_back(s3, s3 + n);
     }
 
-    inline bool lexLess(const int* a, const int* b) const {
-        for (int i = 0; i < n; ++i) {
-            if (a[i] != b[i]) return a[i] < b[i];
-        }
-        return false;
-    }
-
     inline bool eqArr(const int* a, const int* b) const {
         for (int i = 0; i < n; ++i) {
             if (a[i] != b[i]) return false;
@@ -103,20 +81,87 @@ struct SpeedSolver {
     }
 
     inline void recordInterior(int c0) {
+        const int L = last_row;
+        const int a = board[L];
+        const int hi = L - c0;
+        bool has_sym = false;
+
+        // Quick check on board[L] before computing inv[]
+        if (a == c0) {
+            int cmp = 0;
+            for (int i = 1; i < n; ++i) {
+                int v = board[L - i];
+                if (v != board[i]) { cmp = (v < board[i]) ? -1 : 1; break; }
+            }
+            if (cmp < 0) return;
+            if (cmp == 0) has_sym = true;
+        } else if (a == hi) {
+            int cmp = 0;
+            for (int i = 1; i < n; ++i) {
+                int v = L - board[L - i];
+                if (v != board[i]) { cmp = (v < board[i]) ? -1 : 1; break; }
+            }
+            if (cmp < 0) return;
+            if (cmp == 0) has_sym = true;
+        }
+
+        // Build inv now only if needed
         int inv[32];
         for (int i = 0; i < n; ++i) inv[board[i]] = i;
 
-        const int L = last_row;
-        const int a = board[L];
         const int d = inv[0];
         const int e = inv[L];
-        const int hi = L - c0;
 
-        if (a > c0 && a < hi && d > c0 && d < hi && e > c0 && e < hi) {
+        // Fast-path: if all sides > c0 and < hi, emit directly without more checks
+        if (!has_sym && d > c0 && d < hi && e > c0 && e < hi) {
             emitAll8(inv);
             return;
         }
 
+        // Check remaining tie conditions
+        if (d == c0) {
+            int cmp = 0;
+            for (int i = 1; i < n; ++i) {
+                int v = inv[i];
+                if (v != board[i]) { cmp = (v < board[i]) ? -1 : 1; break; }
+            }
+            if (cmp < 0) return;
+            if (cmp == 0) has_sym = true;
+        }
+        if (d == hi) {
+            int cmp = 0;
+            for (int i = 1; i < n; ++i) {
+                int v = L - inv[i];
+                if (v != board[i]) { cmp = (v < board[i]) ? -1 : 1; break; }
+            }
+            if (cmp < 0) return;
+            if (cmp == 0) has_sym = true;
+        }
+        if (e == c0) {
+            int cmp = 0;
+            for (int i = 1; i < n; ++i) {
+                int v = inv[L - i];
+                if (v != board[i]) { cmp = (v < board[i]) ? -1 : 1; break; }
+            }
+            if (cmp < 0) return;
+            if (cmp == 0) has_sym = true;
+        }
+        if (e == hi) {
+            int cmp = 0;
+            for (int i = 1; i < n; ++i) {
+                int v = L - inv[L - i];
+                if (v != board[i]) { cmp = (v < board[i]) ? -1 : 1; break; }
+            }
+            if (cmp < 0) return;
+            if (cmp == 0) has_sym = true;
+        }
+
+        if (!has_sym) {
+            emitAll8(inv);
+            return;
+        }
+
+        // Build full output array only for tie cases
         int out[8][32];
         for (int i = 0; i < n; ++i) {
             int bi = board[i];
@@ -131,10 +176,6 @@ struct SpeedSolver {
             out[5][i] = L - ii;
             out[6][i] = il;
             out[7][i] = L - il;
-        }
-
-        for (int k = 1; k < 8; ++k) {
-            if (out[k][0] == c0 && lexLess(out[k], out[0])) return;
         }
 
         solutions.emplace_back(out[0], out[0] + n);
@@ -165,7 +206,7 @@ struct SpeedSolver {
 
         const int leaf_row = last_row - 2;
         const uint32_t allow_mid = row_allow[leaf_row + 1];
-        const uint32_t allow_last = row_allow[last_row];
+        const uint32_t ban_last = all_mask & ~row_allow[last_row];
 
         for (;;) {
             if (r == leaf_row) {
@@ -175,7 +216,7 @@ struct SpeedSolver {
                     avail ^= b0;
 
                     uint32_t c1 = cols_v | b0;
-                    uint32_t d1_1 = ((d1_v | b0) << 1) & all_mask;
+                    uint32_t d1_1 = (d1_v | b0) << 1;
                     uint32_t d2_1 = (d2_v | b0) >> 1;
                     uint32_t avail1 = allow_mid & ~(c1 | d1_1 | d2_1);
                     if (!avail1) continue;
@@ -188,17 +229,16 @@ struct SpeedSolver {
                         avail1 ^= b1;
 
                         uint32_t last_bit = rem2 ^ b1;
-                        if (!(last_bit & allow_last)) continue;
-
                         uint32_t d1_2 = (d1_1 | b1) << 1;
                         uint32_t d2_2 = (d2_1 | b1) >> 1;
-                        if (!(last_bit & (d1_2 | d2_2))) {
+                        // Single branch: merged allow_last + diagonal check
+                        if (!(last_bit & (d1_2 | d2_2 | ban_last))) {
                             if (!b0_set) {
-                                board[r] = bitIndex(b0);
+                                board[r] = __builtin_ctz(b0);
                                 b0_set = true;
                             }
-                            board[r + 1] = bitIndex(b1);
-                            board[last_row] = bitIndex(last_bit);
+                            board[r + 1] = __builtin_ctz(b1);
+                            board[last_row] = __builtin_ctz(last_bit);
                             if (cornerCase) recordCorner();
                             else recordInterior(c0);
                         }
@@ -213,17 +253,18 @@ struct SpeedSolver {
                 continue;
             }
 
+            uint32_t next_allow = row_allow[r + 1];
             while (avail) {
                 uint32_t bit = avail & (~avail + 1u);
                 avail ^= bit;
 
                 uint32_t nc = cols_v | bit;
-                uint32_t nd1 = ((d1_v | bit) << 1) & all_mask;
+                uint32_t nd1 = (d1_v | bit) << 1;
                 uint32_t nd2 = (d2_v | bit) >> 1;
-                uint32_t next_avail = row_allow[r + 1] & ~(nc | nd1 | nd2);
+                uint32_t next_avail = next_allow & ~(nc | nd1 | nd2);
 
                 if (next_avail) {
-                    board[r] = bitIndex(bit);
+                    board[r] = __builtin_ctz(bit);
                     cols_st[r] = cols_v;
                     d1_st[r] = d1_v;
                     d2_st[r] = d2_v;
@@ -251,19 +292,21 @@ struct SpeedSolver {
     }
 
     void solve() {
-        solutions.reserve(1u << (n <= 12 ? n : 12));
+        // Reserve based on n: 11-12 gets 16384, others get 2^n (stable, no realloc)
+        int res_shift = (n >= 11 && n <= 12) ? 14 : ((n <= 14) ? n : 14);
+        solutions.reserve(1u << res_shift);
 
         // Kasus 1: Ratu di pojok (0, 0)
         for (int r = 0; r < n; ++r) row_allow[r] = all_mask;
         board[0] = 0;
         if (n >= 5) {
             uint32_t bit0 = 1u;
-            uint32_t d1_r1 = (bit0 << 1) & all_mask;
+            uint32_t d1_r1 = bit0 << 1;
             for (int c1 = 2; c1 < n; ++c1) {
                 uint32_t bit1 = 1u << c1;
                 board[1] = c1;
                 for (int r = 2; r < c1; ++r) row_allow[r] &= ~2u;
-                search(2, bit0 | bit1, ((d1_r1 | bit1) << 1) & all_mask, bit1 >> 1, true, 0);
+                search(2, bit0 | bit1, (d1_r1 | bit1) << 1, bit1 >> 1, true, 0);
                 for (int r = 2; r < c1; ++r) row_allow[r] |= 2u;
             }
         }
@@ -281,7 +324,7 @@ struct SpeedSolver {
 
             uint32_t bit = 1u << c0;
             board[0] = c0;
-            search(1, bit, (bit << 1) & all_mask, bit >> 1, false, c0);
+            search(1, bit, bit << 1, bit >> 1, false, c0);
         }
     }
 };
